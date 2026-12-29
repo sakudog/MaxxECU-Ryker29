@@ -1,18 +1,16 @@
 # MaxxECU MTune Universal Log & Calibration Analyzer (Antigravity Plugin)
 
-A platform-agnostic AI street and dyno tuning co-pilot for **MaxxECU MTune** — built to work cleanly on anything from a **single-turbo 2JZ-GTE Toyota Supra** to an **LS-swapped OBS truck with a ZF 8HP70**, a **K-series Honda**, or a **BMW turbo build**. Runs natively on Windows with **zero Python dependencies**.
-
-![97 GMC OBS // LS3-8HP-MaxxECU — V1 to V17 Calibration Fidelity](./docs/showcase/Sierra97_LS3_V1_to_V17_Fidelity_Progression.png)
+A platform-agnostic AI street and dyno tuning co-pilot for **MaxxECU MTune** — built to work cleanly on anything from a **single-turbo 2JZ-GTE Toyota Supra** to an **LS-swapped OBS truck with a Dodge 8HP70**, a **K-series Honda**, or a **BMW turbo build**. Runs natively on Windows with **zero Python dependencies**.
 
 ## What It Does
 - **Vehicle Profile Intake & Automatic MTune Cross-Check (`VEHICLE_PROFILE.md`):** Validates your physical build (Engine, Fuel System, Exhaust/Cats, Transmission, Rear Gear/Tires, and **PWM vs. Relay-Switched Fans**) directly against your `.MaxxECU-save` settings before changing a single cell.
-- **Native `.MaxxECU-Zip-log` & `.MaxxECU-save` Parsing:** Automatically unpacks the embedded tune, `LogMetaData` sample rate, and 1,800+ `[ID]`-tagged RT-Data channels (including custom blended VE Load axes such as `User table 2`).
+- **Native `.MaxxECU-Zip-log`, Binary LZ4 `.maxxlog`, & `.MaxxECU-save` Parsing:** Automatically unpacks the embedded tune, `LogMetaData` sample rate, 1,800+ `[ID]`-tagged PC RT-Data channels, **and binary LZ4 internal ECU `.maxxlog` files** natively with zero MTune CSV exports needed.
 - **Closed-Loop + Open-Loop VE Calibration:** Combines measured Lambda, active closed-loop `Lambda corr`, and `LTFT` with post-FuelCut/post-AE settling guards, Flex Fuel / ethanol awareness, differential fuel-pressure checks, and dual-bank balance audits.
 - **Forced Induction & NA WOT Diagnostics:** Audits boost target vs. actual MAP, WGDC saturation, IAT heat soak, knock retard, injector duty cycle, and cat-safe vs. catless cut strategies.
-- **Idle, Fan Strategy (PWM vs. Relay), Cold-Start & Cruise PID:** Adapts idle/fan guidance to your exact hardware (DBW E-Throttle vs. cable IACV, PWM soft-start fans vs. high-inrush relay fans, `RadiatorFan Delay` pre-engagement behavior, `IdleCtrl User Duty Adjust` by VSS paired with `~3 mph` `Disable Spd`, `Disable TPS` pedal-brush protection, and pure-PID Cruise Control).
+- **Idle, Fan Strategy (PWM vs. Relay), 4D Trans-Temp Air & Integer-VSS Cruise PID:** Adapts idle/fan guidance to your exact hardware (DBW E-Throttle vs. cable IACV, PWM soft-start vs. high-inrush relay fans, `RadiatorFan Delay` behavior, `IdleCtrl User Duty Adjust` by VSS paired with `~3 mph` `Disable Spd`, calm `PID_I`, 4D `Trans Oil Temp [1004]` cold-converter air, `Disable RPM` target-offset rules, and integer-quantized `VSS` Cruise PID jitter detection).
 - **Transmission-Aware Auditing:** Adapts automatically for Manual (clutch-in coasting, shift-cut, boost-by-gear) or CAN Automatics (ZF 8HP70/8HP90 Gen1 MAPS shift lead calibration, `Automatic Upshift Offset` manual-mode protection, torque clamping, `Shiftcut Retard` vs. `ShiftCut Drop Ign/Fuel` conflict prevention, and TCC lockup).
 - **Clean Project Workspace Layout (`\LOGS`, `\TUNES`, `\ARTIFACTS`):** Automatically organizes every vehicle build (locally and in optional Google Drive backups) into `\LOGS` for datalogs, `\TUNES` for `.MaxxECU-save` calibrations, and `\ARTIFACTS` for telemetry graphs, exports, and reports.
-- **XML-Diff Verified `.MaxxECU-save` Generation:** Safely edits `.MaxxECU-save` files (preserving UTF-8 no-BOM + `encoding="utf-16"` header) and runs a mandatory node-by-node XML diff before you inspect in MTune via **File → Compare File**.
+- **XML-Diff Verified `.MaxxECU-save` Generation + MTune UIA Helper (`mtune_ui.ps1`):** Edits `.MaxxECU-save` XML directly (preserving UTF-8 no-BOM + `encoding="utf-16"` header + `DynamicMemoryAddress` slots), verifies every edit & incoming owner log via `scripts/diff_maxxecu.ps1`, and includes a safety-gated Windows UIA helper (`scripts/mtune_ui.ps1`) for MTune-only operations (4D axis allocation, `File → Compare File` screenshots, and versioned `Save As`). Never auto-flashes an ECU.
 
 ---
 

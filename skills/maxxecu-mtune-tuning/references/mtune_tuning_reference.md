@@ -5,7 +5,7 @@
 | Extension | Format | Contents | Notes |
 | :--- | :--- | :--- | :--- |
 | `.MaxxECU-Zip-log` / `.MaxxECU-Zip.log` | Standard ZIP archive | `.MaxxECU-log` (1,800+ RT-Data columns with `[ID]` tags) + `Embedded Tune *.MaxxECU-save` + `fileinfo01.LogMetaData` (`LogRate` = sample period in seconds) + `Readme.txt` | **Best format to request from users**—gives exact VE/Lambda/Ign breakpoints, `LogRate` timing, and `[ID]`-tagged channels. |
-| `.MaxxECU-log` / `.maxxlog` | Tab-delimited text (usually) | Timestamped RT-Data channels | Extension `.maxxlog` is identical to `.MaxxECU-log` (renamed for email filters). |
+| `.MaxxECU-log` / `.maxxlog` | Tab-delimited text **or** binary LZ4 Frame (`04 22 4D 18`) | Timestamped RT-Data channels (PC logs) or ECU internal `Int16` column-major matrix (`nCols`, `nRows`, `name + float32 scale`, `Int16[c, r]`) | **Both text and binary LZ4 `.maxxlog` files are decoded natively by `parse_maxxecu.ps1` (`v1.4.0+`)!** |
 | `.csv` | Comma- or semicolon-delimited text | MTune `Log Viewer -> Export -> CSV` | Available in MTune 1.122+. May use localized units (`°F`, `psi`, `AFR`). |
 | `.MaxxECU-save` | XML (`<MaxxECUSettingsFile>`) | All `ECUSettingsItem`, `DynamicTable`, `Fileinfo`, `MiniScript` | **XML Quirk:** Header often declares `encoding="utf-16"` even though file bytes are UTF-8/ASCII. Always strip/override the declaration when loading via `XmlDocument`. |
 
@@ -164,13 +164,17 @@ MTune channel names vary slightly across firmware versions and CSV export locale
 | `204` / `206` | `Main throttle 1 position` / `Main pedal position` | DBW idle blade maps linearly: `DBW_Min + (AirDuty/100) * (DBW_Max - DBW_Min)` |
 | `411` / `702` | `GPO out 3 (Radiator Fan 1)` / `AC Active` | Common auxiliary load triggers; `411` drives `IdleCtrl User Duty Adjust` Y-axis |
 | `524` | `Internal out 1 (Gear Idle)` | `0`=Park/Neutral, `1`=In-Gear row selector for `Idle OpenloopDutyTable` |
-| `570` / `571` | `CruiseCtrl Locked Speed` / `Filtered Speed` | `571` quantizes in `~1 km/h` steps — keep Cruise `D Gain` moderate (`5–6`) to prevent twitchiness |
-| `595`–`599` | `CruiseCtrl P/I/D Term`, `Target Pos`, `State` | `Target Pos [598]` drives DBW blade `1:1`; must exceed DBW idle floor before blade opens |
+| `570` / `571` | `CruiseCtrl Locked Speed` / `Filtered Speed` | If `VSS [89]` is `1 km/h` integer-quantized (CAN/8HP), `CruiseCtrl D Term [597]` differentiates raw integer steps → **MUST set `Cruise PID D Gain = 0`**, `P = 20–25`, `I = 12–14` |
+| `595`–`599` | `CruiseCtrl P/I/D Term`, `Target Pos`, `State` | `Target Pos [598]` drives DBW blade `1:1`; watch for `D = ±D_Gain` square-wave spikes triggering `AccEnrichment` |
 
 - **`RadiatorFan Delay` Firmware Quirk:** `RadiatorFan Delay` delays ONLY closing the physical fan relay (`[411]`), **NOT** `Idle RadFan Duty Up`! Keep it at `0.5 s` so `IdleCtrl User Duty Adjust` (`Y = [411]`) sees `Fan = 100` immediately and doesn't suffer a multi-second rolling air blind spot.
+- **`Idle closedloop disable RPM` Is Offset Above Target (CRITICAL):** MaxxECU adds this value to `Idle Target RPM` (`Active < Target + DisableRPM`, plus `Idle closedloop Act Delay`). A value of `1250` at an `850 RPM` target wakes CL idle at `2,100 RPM` and winds `PID_I` deep negative during decel/free-rev! Use `500–600` to keep CL idle dormant until `~1,350–1,450 RPM`.
+- **`Idle closedloop Min Pos` & Calm `PID_I`:** Never drop `Min Pos` to `0%` or add a `GPO` steady-state fan cancel on high-draw relay-fan builds (removes uphill Reverse cushion). Keep `Min Pos ~10–11%`, `Min Runtime = 4 s`, and `I Slow Gain = 5`.
+- **4D `Idle OpenloopDutyTable` (`Z = Trans Oil Temp [1004]`):** Adding a 4D axis requires MTune to allocate a unique `DynamicMemoryAddress` per Z-slice (use MTune / `mtune_ui.ps1` once to create the template, then populate cells via XML while preserving every `DynamicMemoryAddress`).
 - **`Idle closedloop Disable Spd` + `IdleCtrl User Duty Adjust` Synergy:** Once a 10-pt `IdleCtrl User Duty Adjust` curve (`VSS × Fan`) cancels rolling fan duty to `0%` by `~20 mph`, lowering `Idle closedloop Disable Spd` to `~4.8 km/h (3 mph)` prevents CL idle from winding down to `Min Pos` during braking decel (eliminating `550–600 RPM` stop dips).
-- **`Idle closedloop disable TPS`:** Raise from default `0.5%` → `1.5%` so lightly brushing the pedal while CL idle is rescuing a Park→Drive dip doesn't abort ignition/air rescue and cause an instant stall.
-- **Legacy `Idle AntiStall Enable`:** Deprecated in MTune `1.116+`; idle dip spark rescue is handled natively by `IdleLockAngle Table` (`IdleLockAngle Table Enable = 1`).
+- **`Idle closedloop disable TPS` & `Ign Idlelock MaxTPS`:** Raise `Idle closedloop disable TPS` to `1.5%` and `Ign Idlelock MaxTPS` to `1.0%` so brushing the pedal while rescuing a Park→Drive dip doesn't abort ignition/air rescue or hit a `-15°` spark cliff.
+- **Recommended Internal ECU Logger Idle Channels (`LoggingV2`):** Add `563` (`Idle ctrl duty Air`), `152` (`Idle PID I`), `411` (`Radiator Fan 1`), and `524` (`Gear Idle`) so short internal `.maxxlog` files diagnose stalls cleanly.
+- **Legacy `Idle AntiStall Enable`:** Deprecated in MTune `1.116+`; idle dip spark rescue is handled natively by `IdleLockAngle Table` (`IdleLockAngle Table Enable = 1`, keep high-RPM cells `8–11.5°` so decel doesn't dive into negative spark).
 
 ---
 

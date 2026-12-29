@@ -33,7 +33,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 
-public class MaxxEcuAnalyzerV2 {
+public class MaxxEcuAnalyzerV3 {
     public class DynamicTableModel {
         public string Name;
         public int XSrc;
@@ -459,7 +459,13 @@ public class MaxxEcuAnalyzerV2 {
             mapRole("BOOST_TGT", new[] { 280 }, new[] { "Boost Target MAP", "Boost target" }, new[] { @"boost.*target" });
             mapRole("BOOST_DUTY", new[] { 119 }, new[] { "Boost solenoid duty", "Boost duty" }, new[] { @"boost.*(duty|sol)" });
             mapRole("IDLE_AIR", new[] { 563, 77 }, new[] { "Idle ctrl duty Air", "Idle step position", "Idle duty", "IAC" }, new[] { @"idle.*(duty|step|valve)", @"^iac$" });
+            mapRole("IDLE_PID_I", new[] { 152 }, new[] { "Idle PID I", "Idle ctrl PID I" }, new[] { @"idle.*pid.*i$" });
             mapRole("IDLE_TGT_RPM", new[] { 818 }, new[] { "Idle Target RPM" }, null);
+            mapRole("FAN1", new[] { 411 }, new[] { "GPO out 3 (Radiator Fan 1)", "Radiator Fan 1" }, new[] { @"radiator\s*fan\s*1" });
+            mapRole("TRANS_TEMP", new[] { 1004 }, new[] { "Transmission Oil Temp", "Trans oil temp" }, new[] { @"trans.*oil.*temp" });
+            mapRole("CRUISE_STATE", new[] { 599 }, new[] { "CruiseCtrl State" }, null);
+            mapRole("CRUISE_D", new[] { 597 }, new[] { "CruiseCtrl D Term" }, null);
+            mapRole("CRUISE_POS", new[] { 598 }, new[] { "CruiseCtrl Target Pos" }, null);
             mapRole("VSS", new[] { 89 }, new[] { "VSS Speed", "Vehicle speed", "VSS" }, new[] { @"^vss\b", @"vehicle\s*speed" });
             mapRole("GEAR", new[] { 90 }, new[] { "VSS Gear", "Gear" }, new[] { @"^gear$" });
             mapRole("TCC_STATUS", new[] { 272 }, new[] { "TCC Status" }, null);
@@ -469,8 +475,8 @@ public class MaxxEcuAnalyzerV2 {
             mapRole("IN_SYNC", new[] { 38 }, new[] { "In Sync" }, null);
             mapRole("EGT", new[] { 136 }, new[] { "EGT Highest", "EGT" }, new[] { @"^egt\b" });
 
-            // If small log (<= 30 columns), keep all remaining unmapped columns too for complete inventory
-            if (allMetas.Count <= 30) {
+            // If small ECU internal log (<= 45 columns), keep all remaining unmapped columns too for complete inventory
+            if (allMetas.Count <= 45) {
                 for (int c = 0; c < allMetas.Count; c++) {
                     if (!used.Contains(c) && !string.IsNullOrWhiteSpace(allMetas[c].CleanName)) {
                         used.Add(c);
@@ -612,7 +618,7 @@ public class MaxxEcuAnalyzerV2 {
             tune.GetSetting("KnockCtrl Diameter", "?"),
             tune.GetSetting("KnockCtrl Retard MaxRet", "?"),
             tune.GetSetting("KnockCtrl Retard RetStep", "?")));
-        Console.WriteLine(string.Format("Idle / Overrun   : IdleCL={0} | IgnIdleLock={1} (MaxTPS={2}, MaxMAP={3}, MaxRPM={4}) | OverrunCut={5} (MaxTPS={6}, MaxMAP={7})",
+        Console.WriteLine(string.Format("Idle / Overrun   : IdleCL={0} (MinPos={8}%, DisRPM=+{9}, MinRun={10}s, ISlow={11}) | IgnIdleLock={1} (MaxTPS={2}, MaxMAP={3}, MaxRPM={4}) | OverrunCut={5} (MaxTPS={6}, MaxMAP={7})",
             tune.GetSetting("Idle ClosedLoop Enable", "0"),
             tune.GetSetting("Ign Idlelock Enable", "0"),
             tune.GetSetting("Ign Idlelock MaxTPS", "?"),
@@ -620,7 +626,19 @@ public class MaxxEcuAnalyzerV2 {
             tune.GetSetting("Ign Idlelock MaxRPM", "?"),
             tune.GetSetting("OverrunFuelCut Enable", "0"),
             tune.GetSetting("OverrunFuelCut MaxTPS", "?"),
-            tune.GetSetting("OverrunFuelCut MaxMAP", "?")));
+            tune.GetSetting("OverrunFuelCut MaxMAP", "?"),
+            tune.GetSetting("Idle closedloop Min Pos", "?"),
+            tune.GetSetting("Idle closedloop disable RPM", "?"),
+            tune.GetSetting("Idle closedloop Min Runtime", "?"),
+            tune.GetSetting("Idle closedloop I Slow Gain", "?")));
+        if (tune.GetSetting("Cruise Enable", "0") != "0") {
+            Console.WriteLine(string.Format("Cruise Control   : Enable={0} | PID P={1}, I={2}, D={3} | VSS Source={4}",
+                tune.GetSetting("Cruise Enable", "0"),
+                tune.GetSetting("Cruise PID P Gain", "?"),
+                tune.GetSetting("Cruise PID I Gain", "?"),
+                tune.GetSetting("Cruise PID D Gain", "?"),
+                tune.GetSetting("VSS source", "?")));
+        }
 
         Console.WriteLine();
         Console.WriteLine("--- Automated Calibration Checks ---");
@@ -713,6 +731,84 @@ public class MaxxEcuAnalyzerV2 {
         }
     }
 
+    static bool IsLz4Frame(byte[] buf) {
+        return buf != null && buf.Length >= 8 && buf[0] == 0x04 && buf[1] == 0x22 && buf[2] == 0x4D && buf[3] == 0x18;
+    }
+
+    static byte[] DecompressLz4Frame(byte[] src) {
+        byte flg = src[4];
+        bool bCsum  = (flg & 0x10) != 0;
+        bool cSize  = (flg & 0x08) != 0;
+        bool dictId = (flg & 0x01) != 0;
+        int p = 6 + (cSize ? 8 : 0) + (dictId ? 4 : 0) + 1;
+        var outList = new List<byte>(src.Length * 4);
+        while (p + 4 <= src.Length) {
+            uint blkSize = BitConverter.ToUInt32(src, p); p += 4;
+            if (blkSize == 0) break;
+            bool uncomp = (blkSize & 0x80000000u) != 0;
+            int sz = (int)(blkSize & 0x7FFFFFFFu);
+            int end = p + sz;
+            if (end > src.Length) break;
+            if (uncomp) {
+                for (int i = 0; i < sz; i++) outList.Add(src[p + i]);
+                p = end;
+            } else {
+                while (p < end) {
+                    byte token = src[p++];
+                    int litLen = token >> 4;
+                    if (litLen == 15) { byte b; do { b = src[p++]; litLen += b; } while (b == 255); }
+                    for (int i = 0; i < litLen; i++) outList.Add(src[p++]);
+                    if (p >= end) break;
+                    int offset = src[p] | (src[p + 1] << 8); p += 2;
+                    int matchLen = (token & 0x0F) + 4;
+                    if ((token & 0x0F) == 15) { byte b; do { b = src[p++]; matchLen += b; } while (b == 255); }
+                    int mStart = outList.Count - offset;
+                    for (int i = 0; i < matchLen; i++) outList.Add(outList[mStart + i]);
+                }
+            }
+            if (bCsum) p += 4;
+        }
+        return outList.ToArray();
+    }
+
+    static MemoryStream DecodeLz4MaxxLogToStream(byte[] rawLz4, out int colCount, out int rowCount) {
+        byte[] dec = DecompressLz4Frame(rawLz4);
+        using (var br = new BinaryReader(new MemoryStream(dec))) {
+            colCount = br.ReadInt32();
+            rowCount = br.ReadInt32();
+            if (colCount <= 0 || colCount > 2048 || rowCount < 0 || rowCount > 5000000) {
+                throw new Exception("Unexpected binary .maxxlog dimensions: " + colCount + "x" + rowCount);
+            }
+            var names = new string[colCount];
+            var scales = new float[colCount];
+            for (int c = 0; c < colCount; c++) {
+                int slen = br.ReadByte();
+                names[c] = Encoding.UTF8.GetString(br.ReadBytes(slen));
+                scales[c] = br.ReadSingle();
+            }
+            var data = new short[colCount, rowCount];
+            for (int c = 0; c < colCount; c++) {
+                for (int r = 0; r < rowCount; r++) {
+                    data[c, r] = br.ReadInt16();
+                }
+            }
+            var ms = new MemoryStream(Math.Max(65536, rowCount * colCount * 6));
+            var sw = new StreamWriter(ms, new UTF8Encoding(false), 65536, true);
+            sw.WriteLine(string.Join("\t", names));
+            var vals = new string[colCount];
+            for (int r = 0; r < rowCount; r++) {
+                for (int c = 0; c < colCount; c++) {
+                    double v = data[c, r] * (double)scales[c];
+                    vals[c] = v.ToString("0.####", CultureInfo.InvariantCulture);
+                }
+                sw.WriteLine(string.Join("\t", vals));
+            }
+            sw.Flush();
+            ms.Position = 0;
+            return ms;
+        }
+    }
+
     public static void Run(string path, string tunePath, double minClt, double maxDTps, double maxDMap, int minHits, double applyFactor, int lambdaOffsetMs, bool dumpTables, string exportVeTable, string exportCsv) {
         TuneModel tune = null;
         LogModel log = null;
@@ -755,7 +851,20 @@ public class MaxxEcuAnalyzerV2 {
                     bool isBin;
                     using (var esCheck = logEntry.Open()) { isBin = LooksBinaryStream(esCheck); }
                     if (isBin) {
-                        Console.WriteLine("[ERROR] Embedded log '" + logEntry.FullName + "' appears binary. Export to CSV from MTune Log Viewer.");
+                        byte[] rawBin;
+                        using (var es = logEntry.Open())
+                        using (var msBin = new MemoryStream()) {
+                            es.CopyTo(msBin);
+                            rawBin = msBin.ToArray();
+                        }
+                        if (IsLz4Frame(rawBin)) {
+                            int bCols, bRows;
+                            using (var decStream = DecodeLz4MaxxLogToStream(rawBin, out bCols, out bRows)) {
+                                log = ParseLogStream(decStream, Path.GetFileName(path) + "::" + logEntry.FullName + " [LZ4-Binary]", metaLogRate > 0 ? metaLogRate : 0.1, veYSrc);
+                            }
+                        } else {
+                            Console.WriteLine("[ERROR] Embedded log '" + logEntry.FullName + "' appears binary (non-LZ4). Export to CSV from MTune Log Viewer.");
+                        }
                     } else {
                         using (var es = logEntry.Open()) {
                             log = ParseLogStream(es, Path.GetFileName(path) + "::" + logEntry.FullName, metaLogRate, veYSrc);
@@ -790,26 +899,37 @@ public class MaxxEcuAnalyzerV2 {
                 bool isBin;
                 using (var fs = File.OpenRead(path)) { isBin = LooksBinaryStream(fs); }
                 if (isBin) {
-                    Console.WriteLine("================================================================");
-                    Console.WriteLine("[UNSUPPORTED BINARY LOG DETECTED]");
-                    Console.WriteLine("File: " + path);
-                    Console.WriteLine("In MaxxECU MTune: open the log in Log Viewer -> Export -> CSV (or save as .MaxxECU-Zip-log), then re-run.");
-                    Console.WriteLine("================================================================");
-                    return;
-                }
-                string head;
-                using (var sr = new StreamReader(path, Encoding.UTF8, true)) {
-                    char[] cb = new char[256];
-                    int n = sr.Read(cb, 0, cb.Length);
-                    head = new string(cb, 0, n).TrimStart();
-                }
-                if (head.StartsWith("<?xml") || head.StartsWith("<MaxxECUSettingsFile")) {
-                    tune = ParseTuneXml(ReadTextSmart(File.ReadAllBytes(path)), Path.GetFileName(path));
+                    byte[] rawBin = File.ReadAllBytes(path);
+                    if (IsLz4Frame(rawBin)) {
+                        int veYSrc = 0; DynamicTableModel vt;
+                        if (tune != null && tune.Tables.TryGetValue("VE Table 1 data", out vt)) veYSrc = vt.YSrc;
+                        int bCols, bRows;
+                        using (var decStream = DecodeLz4MaxxLogToStream(rawBin, out bCols, out bRows)) {
+                            log = ParseLogStream(decStream, Path.GetFileName(path) + " [LZ4-Binary]", 0.1, veYSrc);
+                        }
+                    } else {
+                        Console.WriteLine("================================================================");
+                        Console.WriteLine("[UNSUPPORTED BINARY LOG DETECTED]");
+                        Console.WriteLine("File: " + path);
+                        Console.WriteLine("In MaxxECU MTune: open the log in Log Viewer -> Export -> CSV (or save as .MaxxECU-Zip-log), then re-run.");
+                        Console.WriteLine("================================================================");
+                        return;
+                    }
                 } else {
-                    int veYSrc = 0; DynamicTableModel vt;
-                    if (tune != null && tune.Tables.TryGetValue("VE Table 1 data", out vt)) veYSrc = vt.YSrc;
-                    using (var fs = File.OpenRead(path)) {
-                        log = ParseLogStream(fs, Path.GetFileName(path), 0.0, veYSrc);
+                    string head;
+                    using (var sr = new StreamReader(path, Encoding.UTF8, true)) {
+                        char[] cb = new char[256];
+                        int n = sr.Read(cb, 0, cb.Length);
+                        head = new string(cb, 0, n).TrimStart();
+                    }
+                    if (head.StartsWith("<?xml") || head.StartsWith("<MaxxECUSettingsFile")) {
+                        tune = ParseTuneXml(ReadTextSmart(File.ReadAllBytes(path)), Path.GetFileName(path));
+                    } else {
+                        int veYSrc = 0; DynamicTableModel vt;
+                        if (tune != null && tune.Tables.TryGetValue("VE Table 1 data", out vt)) veYSrc = vt.YSrc;
+                        using (var fs = File.OpenRead(path)) {
+                            log = ParseLogStream(fs, Path.GetFileName(path), 0.0, veYSrc);
+                        }
                     }
                 }
             }
@@ -882,7 +1002,11 @@ public class MaxxEcuAnalyzerV2 {
         int cBoostTgt = log.GetKept("BOOST_TGT");
         int cBoostDuty = log.GetKept("BOOST_DUTY");
         int cIdleAir = log.GetKept("IDLE_AIR");
+        int cIdlePidI = log.GetKept("IDLE_PID_I");
         int cIdleTgt = log.GetKept("IDLE_TGT_RPM");
+        int cCcSt = log.GetKept("CRUISE_STATE");
+        int cCcD = log.GetKept("CRUISE_D");
+        int cCcPos = log.GetKept("CRUISE_POS");
         int cVss = log.GetKept("VSS");
         int cGear = log.GetKept("GEAR");
         int cTcc = log.GetKept("TCC_STATUS");
@@ -1353,6 +1477,50 @@ public class MaxxEcuAnalyzerV2 {
             if (idleIgns.Count > 0) Console.WriteLine(string.Format("Idle Ign: Mean={0:0.#} deg (Min={1:0.#}, Max={2:0.#})", idleIgns.Average(), idleIgns.Min(), idleIgns.Max()));
             if (idleLams.Count > 0) Console.WriteLine(string.Format("Idle Lam: Mean={0:0.000} (Min={1:0.000}, Max={2:0.000})", idleLams.Average(), idleLams.Min(), idleLams.Max()));
             if (idleAirs.Count > 0) Console.WriteLine(string.Format("Idle Air: Mean={0:0.#}% (Min={1:0.#}%, Max={2:0.#}%)", idleAirs.Average(), idleAirs.Min(), idleAirs.Max()));
+            if (cIdlePidI >= 0) {
+                var idlePi = new List<double>();
+                for (int r = 0; r < log.RowCount; r++) {
+                    double rpm = getRpm(r), tps = (cTps >= 0) ? log.Columns[cTps][r] : 0, vss = (cVss >= 0) ? log.Columns[cVss][r] : 0;
+                    double pi = log.Columns[cIdlePidI][r];
+                    if (!double.IsNaN(rpm) && rpm > 400 && rpm <= 1300 && tps <= 1.2 && (double.IsNaN(vss) || vss < 5.0) && !double.IsNaN(pi)) idlePi.Add(pi);
+                }
+                if (idlePi.Count >= 10) Console.WriteLine(string.Format("Idle PID I: Mean={0:0.#}% (Min={1:0.#}%, Max={2:0.#}%)", idlePi.Average(), idlePi.Min(), idlePi.Max()));
+            }
+        }
+
+        // Cruise Control Smoothness & Integer-VSS Diagnostic
+        if (cCcSt >= 0) {
+            int ccRows = 0, dNz = 0, ccAccHits = 0, fracVss = 0, stepCnt = 0;
+            double sumDPos = 0.0, maxPosRate = 0.0;
+            for (int r = 0; r < log.RowCount; r++) {
+                double st = log.Columns[cCcSt][r];
+                if (double.IsNaN(st) || st < 0.5) continue;
+                ccRows++;
+                if (cCcD >= 0 && !double.IsNaN(log.Columns[cCcD][r]) && Math.Abs(log.Columns[cCcD][r]) > 0.05) dNz++;
+                if (cAccEnr >= 0 && !double.IsNaN(log.Columns[cAccEnr][r]) && log.Columns[cAccEnr][r] > 0.5) ccAccHits++;
+                if (cVss >= 0 && !double.IsNaN(log.Columns[cVss][r]) && Math.Abs(log.Columns[cVss][r] - Math.Round(log.Columns[cVss][r])) > 0.01) fracVss++;
+                if (r > 0 && cCcPos >= 0 && !double.IsNaN(log.Columns[cCcSt][r - 1]) && log.Columns[cCcSt][r - 1] >= 0.5) {
+                    double ccDt = getTime(r) - getTime(r - 1);
+                    if (ccDt > 0.001 && ccDt < 0.25) {
+                        double dp = log.Columns[cCcPos][r] - log.Columns[cCcPos][r - 1];
+                        if (!double.IsNaN(dp)) {
+                            stepCnt++;
+                            sumDPos += Math.Abs(dp);
+                            double rt = dp / ccDt;
+                            if (rt > maxPosRate) maxPosRate = rt;
+                        }
+                    }
+                }
+            }
+            if (ccRows >= 10) {
+                Console.WriteLine();
+                Console.WriteLine("--- Cruise Control Smoothness & VSS Resolution ---");
+                Console.WriteLine(string.Format("ActiveRows={0} | D!=0 Spikes={1} | AccE>0.5% Hits={2} | Mean|dCCPos|={3:0.00}% | Max+Rate={4:0.#}%/s | FracVSS={5}",
+                    ccRows, dNz, ccAccHits, stepCnt > 0 ? sumDPos / stepCnt : 0.0, maxPosRate, fracVss));
+                if (fracVss == 0 && dNz > 5) {
+                    Console.WriteLine("[WARN] VSS Speed [89] is 1 km/h integer-quantized while Cruise PID D > 0 -> binary D-term throttle slams! Set Cruise PID D Gain = 0 and soften P/I (e.g. P=20-25, I=12-14).");
+                }
+            }
         }
 
         // Boost Control Summary
@@ -1428,8 +1596,8 @@ public class MaxxEcuAnalyzerV2 {
 }
 '@
 
-if (-not ([System.Management.Automation.PSTypeName]'MaxxEcuAnalyzerV2').Type) {
+if (-not ([System.Management.Automation.PSTypeName]'MaxxEcuAnalyzerV3').Type) {
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies @('System.Xml', 'System.IO.Compression', 'System.IO.Compression.FileSystem', 'System.Core')
 }
 
-[MaxxEcuAnalyzerV2]::Run($Path, $TunePath, $MinClt, $MaxDTps, $MaxDMap, $MinHits, $ApplyFactor, $LambdaOffsetMs, [bool]$DumpTables, $ExportVeTable, $ExportCsv)
+[MaxxEcuAnalyzerV3]::Run($Path, $TunePath, $MinClt, $MaxDTps, $MaxDMap, $MinHits, $ApplyFactor, $LambdaOffsetMs, [bool]$DumpTables, $ExportVeTable, $ExportCsv)
