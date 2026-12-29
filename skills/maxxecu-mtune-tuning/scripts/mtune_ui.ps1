@@ -67,6 +67,7 @@ public class MtuneWin32V2 {
     }
 
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -82,6 +83,8 @@ public class MtuneWin32V2 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwndCtl);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -132,6 +135,29 @@ public class MtuneWin32V2 {
             var cls = new StringBuilder(64);
             GetClassName(h, cls, 64);
             if (cls.ToString() == "Edit" && GetDlgCtrlID(h) == 1001) {
+                found = h;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (found != IntPtr.Zero) return found;
+
+        // Windows 10 classic Open dialog fallback: ComboBoxEx32 -> ComboBox -> Edit (or ctrl 1148)
+        IntPtr cbEx = FindWindowEx(hDlg, IntPtr.Zero, "ComboBoxEx32", null);
+        if (cbEx != IntPtr.Zero) {
+            IntPtr cb = FindWindowEx(cbEx, IntPtr.Zero, "ComboBox", null);
+            if (cb != IntPtr.Zero) {
+                IntPtr ed = FindWindowEx(cb, IntPtr.Zero, "Edit", null);
+                if (ed != IntPtr.Zero) return ed;
+            }
+        }
+        IntPtr by1148 = GetDlgItem(hDlg, 1148);
+        if (by1148 != IntPtr.Zero) return by1148;
+        // Final fallback: any Edit inside ComboBoxEx32 via EnumChildWindows
+        EnumChildWindows(hDlg, (h, l) => {
+            var cls = new StringBuilder(64);
+            GetClassName(h, cls, 64);
+            if (cls.ToString() == "Edit" && IsWindowVisible(h)) {
                 found = h;
                 return false;
             }
@@ -196,13 +222,18 @@ function Get-TopToolbarButtons($proc) {
     # [0]=Connect (NEVER TOUCH!), [1]=Open File, [2]=Save File, [3]=Compare (A|B), [4]=Log/Play
     $wRect = New-Object MtuneWin32V2+RECT
     [MtuneWin32V2]::GetWindowRect($proc.MainWindowHandle, [ref]$wRect) | Out-Null
+    $dpi = [MtuneWin32V2]::GetDpiForWindow($proc.MainWindowHandle)
+    $scale = if ($dpi -gt 0) { $dpi / 96.0 } else { 1.0 }
     $children = [MtuneWin32V2]::GetVisibleChildren($proc.MainWindowHandle)
     $btns = @($children | Where-Object {
+        $lTop = ($_.Rect.Top - $wRect.Top) / $scale
+        $lLeft = ($_.Rect.Left - $wRect.Left) / $scale
+        $lW = ($_.Rect.Right - $_.Rect.Left) / $scale
         $_.ClassName -match 'BUTTON' -and
-        ($_.Rect.Top - $wRect.Top) -lt 95 -and
-        ($_.Rect.Left - $wRect.Left) -lt 320 -and
-        ($_.Rect.Right - $_.Rect.Left) -ge 16 -and
-        ($_.Rect.Right - $_.Rect.Left) -le 60
+        $lTop -lt 95 -and
+        $lLeft -lt 320 -and
+        $lW -ge 16 -and
+        $lW -le 60
     } | Sort-Object { $_.Rect.Left })
     return $btns
 }
