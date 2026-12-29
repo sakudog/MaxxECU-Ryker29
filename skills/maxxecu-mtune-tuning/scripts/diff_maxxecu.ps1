@@ -135,16 +135,16 @@ foreach ($k in (($tA.Keys + $tB.Keys) | Sort-Object -Unique)) {
             } else { "" }
 
             for ($r = 0; $r -lt $maxR; $r++) {
-                $r1 = if ($r -lt $l1.Length) { $l1[$r].Trim() } else { '' }
-                $r2 = if ($r -lt $l2.Length) { $l2[$r].Trim() } else { '' }
+                $r1 = if ($r -lt $l1.Length) { ([string]$l1[$r]).Trim() } else { '' }
+                $r2 = if ($r -lt $l2.Length) { ([string]$l2[$r]).Trim() } else { '' }
                 if ($r1 -ne $r2) {
                     $c1 = if ($r1) { @($r1.Split(',')) } else { @() }
                     $c2 = if ($r2) { @($r2.Split(',')) } else { @() }
                     $maxC = [Math]::Max($c1.Length, $c2.Length)
                     $yVal = if ($r -lt $yLabels.Length) { $yLabels[$r] } else { "row$r" }
                     for ($c = 0; $c -lt $maxC; $c++) {
-                        $v1 = if ($c -lt $c1.Length) { $c1[$c].Trim() } else { '(none)' }
-                        $v2 = if ($c -lt $c2.Length) { $c2[$c].Trim() } else { '(none)' }
+                        $v1 = if ($c -lt $c1.Length) { ([string]$c1[$c]).Trim() } else { '(none)' }
+                        $v2 = if ($c -lt $c2.Length) { ([string]$c2[$c]).Trim() } else { '(none)' }
                         if ($v1 -ne $v2) {
                             $cellDiffs++
                             if ($cellDiffs -le $MaxCellsPerTable) {

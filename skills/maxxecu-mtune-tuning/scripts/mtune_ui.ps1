@@ -111,6 +111,23 @@ public class MtuneWin32V2 {
         return list;
     }
 
+    public static IntPtr FindMainWindowForPid(uint targetPid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == targetPid && IsWindowVisible(h)) {
+                string t = GetTitle(h);
+                if (t.IndexOf("MaxxECU MTune", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    found = h;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static IntPtr FindDialog32770ForPid(uint targetPid) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => {
@@ -129,8 +146,31 @@ public class MtuneWin32V2 {
         return found;
     }
 
+    public static IntPtr FindPopupMenuForPid(uint targetPid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == targetPid && IsWindowVisible(h)) {
+                var cls = new StringBuilder(128);
+                GetClassName(h, cls, 128);
+                if (cls.ToString().IndexOf("20808", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    RECT r;
+                    GetWindowRect(h, out r);
+                    if ((r.Right - r.Left) >= 60 && (r.Bottom - r.Top) >= 30) {
+                        found = h;
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static IntPtr FindEdit1001(IntPtr hDlg) {
         IntPtr found = IntPtr.Zero;
+        // 1) Modern Windows 11 Save/Open dialog: Edit with CtrlID 1001
         EnumChildWindows(hDlg, (h, l) => {
             var cls = new StringBuilder(64);
             GetClassName(h, cls, 64);
@@ -142,7 +182,19 @@ public class MtuneWin32V2 {
         }, IntPtr.Zero);
         if (found != IntPtr.Zero) return found;
 
-        // Windows 10 classic Open dialog fallback: ComboBoxEx32 -> ComboBox -> Edit (or ctrl 1148)
+        // 2) Windows 10 classic Open/Save dialog: Edit with CtrlID 1148 (skip parent ComboBox which shares ID 1148!)
+        EnumChildWindows(hDlg, (h, l) => {
+            var cls = new StringBuilder(64);
+            GetClassName(h, cls, 64);
+            if (cls.ToString() == "Edit" && GetDlgCtrlID(h) == 1148) {
+                found = h;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (found != IntPtr.Zero) return found;
+
+        // 3) Fallback: ComboBoxEx32 -> ComboBox -> Edit, or first visible Edit
         IntPtr cbEx = FindWindowEx(hDlg, IntPtr.Zero, "ComboBoxEx32", null);
         if (cbEx != IntPtr.Zero) {
             IntPtr cb = FindWindowEx(cbEx, IntPtr.Zero, "ComboBox", null);
@@ -151,9 +203,6 @@ public class MtuneWin32V2 {
                 if (ed != IntPtr.Zero) return ed;
             }
         }
-        IntPtr by1148 = GetDlgItem(hDlg, 1148);
-        if (by1148 != IntPtr.Zero) return by1148;
-        // Final fallback: any Edit inside ComboBoxEx32 via EnumChildWindows
         EnumChildWindows(hDlg, (h, l) => {
             var cls = new StringBuilder(64);
             GetClassName(h, cls, 64);
@@ -166,10 +215,49 @@ public class MtuneWin32V2 {
         return found;
     }
 
+    public static bool ClickDialogOk(IntPtr hDlg) {
+        IntPtr ok = GetDlgItem(hDlg, 1);
+        if (ok != IntPtr.Zero) {
+            PostMessage(ok, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+        return false;
+    }
+
     public static string ReadWindowText(IntPtr hWnd) {
         var sb = new StringBuilder(1024);
         SendMessage(hWnd, WM_GETTEXT, (IntPtr)1024, sb);
         return sb.ToString();
+    }
+
+    public static bool ConfirmOpenTuneDialog(uint targetPid) {
+        bool clicked = false;
+        EnumWindows((h, l) => {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == targetPid && IsWindowVisible(h)) {
+                string t = GetTitle(h);
+                if (t.IndexOf("Open Tune", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    EnumChildWindows(h, (ch, cl) => {
+                        if (IsWindowVisible(ch)) {
+                            var cls = new StringBuilder(128);
+                            GetClassName(ch, cls, 128);
+                            if (cls.ToString().IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0) {
+                                string btxt = GetTitle(ch).Replace("&", "").Trim();
+                                if (btxt.Equals("Yes", StringComparison.OrdinalIgnoreCase) || btxt.Equals("OK", StringComparison.OrdinalIgnoreCase)) {
+                                    PostMessage(ch, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                                    clicked = true;
+                                    return false;
+                                }
+                            }
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return clicked;
     }
 
     public static string GetTitle(IntPtr hWnd) {
@@ -188,14 +276,24 @@ function Get-MtuneProcess {
     if (-not $proc) {
         $proc = Get-Process -Name 'MTune*' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
     }
+    if (-not $proc) {
+        $proc = Get-Process -Name 'MaxxECU' -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
     return $proc
 }
 
+function Get-MtuneMainHwnd($proc) {
+    $h = [MtuneWin32V2]::FindMainWindowForPid([uint32]$proc.Id)
+    if ($h -ne [IntPtr]::Zero) { return $h }
+    return $proc.MainWindowHandle
+}
+
 function Focus-Mtune($proc) {
-    if ([MtuneWin32V2]::IsIconic($proc.MainWindowHandle)) {
-        [MtuneWin32V2]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
+    $hwnd = Get-MtuneMainHwnd $proc
+    if ([MtuneWin32V2]::IsIconic($hwnd)) {
+        [MtuneWin32V2]::ShowWindow($hwnd, 9) | Out-Null
     }
-    [MtuneWin32V2]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+    [MtuneWin32V2]::SetForegroundWindow($hwnd) | Out-Null
     Start-Sleep -Milliseconds 180
 }
 
@@ -220,11 +318,12 @@ function Click-Point([int]$x, [int]$y, [switch]$Right, [switch]$Double) {
 function Get-TopToolbarButtons($proc) {
     # MTune 1.162 top-left icon toolbar buttons sorted left-to-right:
     # [0]=Connect (NEVER TOUCH!), [1]=Open File, [2]=Save File, [3]=Compare (A|B), [4]=Log/Play
+    $hwnd = Get-MtuneMainHwnd $proc
     $wRect = New-Object MtuneWin32V2+RECT
-    [MtuneWin32V2]::GetWindowRect($proc.MainWindowHandle, [ref]$wRect) | Out-Null
-    $dpi = [MtuneWin32V2]::GetDpiForWindow($proc.MainWindowHandle)
+    [MtuneWin32V2]::GetWindowRect($hwnd, [ref]$wRect) | Out-Null
+    $dpi = [MtuneWin32V2]::GetDpiForWindow($hwnd)
     $scale = if ($dpi -gt 0) { $dpi / 96.0 } else { 1.0 }
-    $children = [MtuneWin32V2]::GetVisibleChildren($proc.MainWindowHandle)
+    $children = [MtuneWin32V2]::GetVisibleChildren($hwnd)
     $btns = @($children | Where-Object {
         $lTop = ($_.Rect.Top - $wRect.Top) / $scale
         $lLeft = ($_.Rect.Left - $wRect.Left) / $scale
@@ -255,20 +354,24 @@ function Drive-FileDialog32770([uint32]$targetPid, [string]$targetPath, [string]
 
     # DPI-proof Alt+N -> clipboard Ctrl+V -> WM_GETTEXT readback gate
     [System.Windows.Forms.Clipboard]::SetText($targetPath)
-    [System.Windows.Forms.SendKeys]::SendWait('%n')
     Start-Sleep -Milliseconds 120
+    [System.Windows.Forms.SendKeys]::SendWait('%n')
+    Start-Sleep -Milliseconds 150
     [System.Windows.Forms.SendKeys]::SendWait('^a')
-    Start-Sleep -Milliseconds 80
+    Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait('^v')
-    Start-Sleep -Milliseconds 180
+    Start-Sleep -Milliseconds 220
 
     $readBack = [MtuneWin32V2]::ReadWindowText($edit)
     if ($readBack.Trim() -ne $targetPath.Trim()) {
-        throw "SAFETY ABORT: Edit(1001) readback mismatch! Expected '$targetPath', got '$readBack'."
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        throw "SAFETY ABORT: Edit(1001/1148) readback mismatch! Expected '$targetPath', got '$readBack'."
     }
 
-    [System.Windows.Forms.SendKeys]::SendWait($confirmKey)
-    Start-Sleep -Milliseconds 450
+    if (-not [MtuneWin32V2]::ClickDialogOk($dlg)) {
+        [System.Windows.Forms.SendKeys]::SendWait($confirmKey)
+    }
+    Start-Sleep -Milliseconds 500
     return @{ dialogTitle = [MtuneWin32V2]::GetTitle($dlg); readBack = $readBack; verified = $true }
 }
 
@@ -301,7 +404,8 @@ if (-not $proc) {
     throw "MaxxECU MTune (MaxxECU.exe) is not running. Launch it first in a daemon command with Start-Process 'C:\Program Files (x86)\MaxxECU MTune\MaxxECU.exe' -Wait."
 }
 
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+$mainHwnd = Get-MtuneMainHwnd $proc
+$root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
 
 switch ($Action) {
     'inspect-tree' {
@@ -366,13 +470,36 @@ switch ($Action) {
     'open' {
         if ([string]::IsNullOrWhiteSpace($FilePath) -or -not (Test-Path $FilePath)) { throw "Valid -FilePath is required for -Action open." }
         $abs = (Resolve-Path $FilePath).Path
+        $leaf = Split-Path -Leaf $abs
         $btns = Get-TopToolbarButtons $proc
         if ($btns.Count -lt 2) { throw "Could not locate MTune Toolbar Open button (found $($btns.Count) buttons)." }
         Focus-Mtune $proc
         # Non-blocking PostMessage BM_CLICK on Toolbar[1] (Open)
         [MtuneWin32V2]::PostMessage($btns[1].Hwnd, [MtuneWin32V2]::BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         $res = Drive-FileDialog32770 ([uint32]$proc.Id) $abs '%o'
-        [pscustomobject]@{ action = 'open'; filePath = $abs; verified = $res.verified; readBack = $res.readBack } | ConvertTo-Json
+
+        # Automatically confirm MTune's "Open Tune file?" replacement dialog and wait for title verification
+        $confirmedPrompt = $false
+        $loadedInTitle = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Milliseconds 250
+            if ([MtuneWin32V2]::ConfirmOpenTuneDialog([uint32]$proc.Id)) {
+                $confirmedPrompt = $true
+            }
+            $tNow = [MtuneWin32V2]::GetTitle($proc.MainWindowHandle)
+            if ($tNow -like "*$leaf*") {
+                $loadedInTitle = $true
+                break
+            }
+        }
+        [pscustomobject]@{
+            action          = 'open'
+            filePath        = $abs
+            verified        = ($res.verified -and $loadedInTitle)
+            confirmedPrompt = $confirmedPrompt
+            title           = [MtuneWin32V2]::GetTitle($proc.MainWindowHandle)
+            readBack        = $res.readBack
+        } | ConvertTo-Json
     }
 
     'compare' {
@@ -434,10 +561,32 @@ switch ($Action) {
         $btns = Get-TopToolbarButtons $proc
         if ($btns.Count -lt 3) { throw "Could not locate MTune Toolbar Save button (found $($btns.Count) buttons)." }
         Focus-Mtune $proc
-        # Non-blocking PostMessage BM_CLICK on Toolbar[2] (Save As dialog in offline MTune)
+        # Dismiss any stale dropdown menu before clicking Toolbar[2]
+        if ([MtuneWin32V2]::FindPopupMenuForPid([uint32]$proc.Id) -ne [IntPtr]::Zero) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 150
+        }
+        # Non-blocking PostMessage BM_CLICK on Toolbar[2] (Save floppy):
+        # - On a blank unsaved tune, MTune opens #32770 directly.
+        # - On an already-loaded tune, MTune opens a 2-item dropdown ("Save" / "Save as...").
         [MtuneWin32V2]::PostMessage($btns[2].Hwnd, [MtuneWin32V2]::BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        $popup = [IntPtr]::Zero
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 120
+            if ([MtuneWin32V2]::FindDialog32770ForPid([uint32]$proc.Id) -ne [IntPtr]::Zero) { break }
+            $popup = [MtuneWin32V2]::FindPopupMenuForPid([uint32]$proc.Id)
+            if ($popup -ne [IntPtr]::Zero) { break }
+        }
+        if ($popup -ne [IntPtr]::Zero) {
+            $pRect = New-Object MtuneWin32V2+RECT
+            [MtuneWin32V2]::GetWindowRect($popup, [ref]$pRect) | Out-Null
+            # Bottom item of the 2-item menu ("Save" / "Save as...") using DPI-independent relative fraction
+            $sx = [int](($pRect.Left + $pRect.Right) / 2)
+            $sy = [int]($pRect.Top + ($pRect.Bottom - $pRect.Top) * 0.75)
+            Click-Point $sx $sy
+        }
         $res = Drive-FileDialog32770 ([uint32]$proc.Id) $OutPath '%s'
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 500
         $exists = Test-Path $OutPath
         [pscustomobject]@{
             action   = 'save-as'
