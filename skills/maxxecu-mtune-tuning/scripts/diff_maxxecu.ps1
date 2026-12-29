@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
   Exact node-by-node XML differ for MaxxECU .MaxxECU-save files (and embedded tunes inside .MaxxECU-Zip-log).
-  Use after every calibration edit (mandatory verification) AND on every incoming log from a third-party
-  vehicle/owner to automatically surface any settings or table changes made between revisions.
+  Prints exact scalar diffs, axis diffs, DynamicMemoryAddress diffs, and axis-labeled (X, Y, Z) table cell diffs.
+  Use after every calibration edit (mandatory verification) AND on every incoming log from a previously tuned
+  vehicle to automatically surface any settings or table changes made between revisions.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File diff_maxxecu.ps1 -BasePath V27.MaxxECU-save -TargetPath V28.MaxxECU-save
@@ -16,7 +17,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$TargetPath,
 
-    [switch]$IncludeUnusedPdm
+    [switch]$IncludeUnusedPdm,
+    [int]$MaxCellsPerTable = 40
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +45,13 @@ function Load-TuneXml([string]$path) {
     $clean = $raw -replace 'encoding="utf-16"', 'encoding="utf-8"'
     [xml]$doc = $clean
     return [pscustomobject]@{ Label = $label; Xml = $doc }
+}
+
+function Parse-Axis([System.Xml.XmlElement]$tbl, [string]$axName) {
+    if (-not $tbl) { return @() }
+    $ax = $tbl.SelectSingleNode("DynamicTableAxis[@name='$axName']")
+    if (-not $ax -or [string]::IsNullOrWhiteSpace($ax.InnerText)) { return @() }
+    return @($ax.InnerText.Trim().Split(',') | ForEach-Object { $_.Trim() })
 }
 
 $a = Load-TuneXml $BasePath
@@ -93,26 +102,62 @@ foreach ($k in (($tA.Keys + $tB.Keys) | Sort-Object -Unique)) {
                 Write-Output "  Axis $ax NEW: $strB"
             }
         }
-        $nodesA = if ($tA.ContainsKey($k)) { $tA[$k].SelectNodes('DynamicTableData') } else { $null }
-        $nodesB = if ($tB.ContainsKey($k)) { $tB[$k].SelectNodes('DynamicTableData') } else { $null }
-        $cntA = if ($nodesA) { $nodesA.Count } else { 0 }
-        $cntB = if ($nodesB) { $nodesB.Count } else { 0 }
+
+        $xLabels = Parse-Axis $tB[$k] 'X'
+        if ($xLabels.Length -eq 0) { $xLabels = Parse-Axis $tA[$k] 'X' }
+        $yLabels = Parse-Axis $tB[$k] 'Y'
+        if ($yLabels.Length -eq 0) { $yLabels = Parse-Axis $tA[$k] 'Y' }
+        $zLabels = Parse-Axis $tB[$k] 'Z'
+        if ($zLabels.Length -eq 0) { $zLabels = Parse-Axis $tA[$k] 'Z' }
+
+        $nodesA = $null; if ($tA.ContainsKey($k)) { $nodesA = $tA[$k].SelectNodes('DynamicTableData') }
+        $nodesB = $null; if ($tB.ContainsKey($k)) { $nodesB = $tB[$k].SelectNodes('DynamicTableData') }
+        $cntA = if ($null -ne $nodesA) { $nodesA.Count } else { 0 }
+        $cntB = if ($null -ne $nodesB) { $nodesB.Count } else { 0 }
         $maxSlices = [Math]::Max($cntA, $cntB)
+        $cellDiffs = 0
+
         for ($sl = 0; $sl -lt $maxSlices; $sl++) {
+            $dmaA = if ($sl -lt $cntA) { $nodesA.Item($sl).GetAttribute('DynamicMemoryAddress') } else { '(none)' }
+            $dmaB = if ($sl -lt $cntB) { $nodesB.Item($sl).GetAttribute('DynamicMemoryAddress') } else { '(none)' }
+            if ($dmaA -ne $dmaB) {
+                Write-Output ("  [WARN] Slice {0} DynamicMemoryAddress CHANGED: '{1}' -> '{2}'" -f $sl, $dmaA, $dmaB)
+            }
+
             $txtA = if ($sl -lt $cntA) { $nodesA.Item($sl).InnerText.Trim() } else { '' }
             $txtB = if ($sl -lt $cntB) { $nodesB.Item($sl).InnerText.Trim() } else { '' }
-            $l1 = if ($txtA) { @($txtA -split "`r?`n") } else { @() }
-            $l2 = if ($txtB) { @($txtB -split "`r?`n") } else { @() }
+            $l1 = if ($txtA) { @($txtA -split '\r?\n') } else { @() }
+            $l2 = if ($txtB) { @($txtB -split '\r?\n') } else { @() }
             $maxR = [Math]::Max($l1.Length, $l2.Length)
+            $zTag = if ($maxSlices -gt 1) {
+                $zv = if ($sl -lt $zLabels.Length) { $zLabels[$sl] } else { $sl }
+                "Z[$sl]=$zv | "
+            } else { "" }
+
             for ($r = 0; $r -lt $maxR; $r++) {
-                $r1 = if ($r -lt $l1.Length) { $l1[$r].Trim() } else { '(none)' }
-                $r2 = if ($r -lt $l2.Length) { $l2[$r].Trim() } else { '(none)' }
+                $r1 = if ($r -lt $l1.Length) { $l1[$r].Trim() } else { '' }
+                $r2 = if ($r -lt $l2.Length) { $l2[$r].Trim() } else { '' }
                 if ($r1 -ne $r2) {
-                    $prefix = if ($maxSlices -gt 1) { "Slice $sl Row $r" } else { "Row $r" }
-                    Write-Output "  $prefix OLD: $r1"
-                    Write-Output "  $prefix NEW: $r2"
+                    $c1 = if ($r1) { @($r1.Split(',')) } else { @() }
+                    $c2 = if ($r2) { @($r2.Split(',')) } else { @() }
+                    $maxC = [Math]::Max($c1.Length, $c2.Length)
+                    $yVal = if ($r -lt $yLabels.Length) { $yLabels[$r] } else { "row$r" }
+                    for ($c = 0; $c -lt $maxC; $c++) {
+                        $v1 = if ($c -lt $c1.Length) { $c1[$c].Trim() } else { '(none)' }
+                        $v2 = if ($c -lt $c2.Length) { $c2[$c].Trim() } else { '(none)' }
+                        if ($v1 -ne $v2) {
+                            $cellDiffs++
+                            if ($cellDiffs -le $MaxCellsPerTable) {
+                                $xVal = if ($c -lt $xLabels.Length) { $xLabels[$c] } else { "col$c" }
+                                Write-Output ("  {0}X={1}, Y={2} (r{3},c{4}): '{5}' -> '{6}'" -f $zTag, $xVal, $yVal, $r, $c, $v1, $v2)
+                            }
+                        }
+                    }
                 }
             }
+        }
+        if ($cellDiffs -gt $MaxCellsPerTable) {
+            Write-Output ("  ... and {0} more changed cell(s) (pass -MaxCellsPerTable to show all)" -f ($cellDiffs - $MaxCellsPerTable))
         }
     }
 }

@@ -1,9 +1,9 @@
 {
   "name": "maxxecu-tuning",
   "displayName": "MaxxECU MTune Universal Log & Calibration Analyzer",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "logo": "assets/logo.png",
-  "description": "Platform-agnostic MaxxECU MTune tuning co-pilot for NA and forced-induction builds (LS, Buick Turbo, 2JZ-GTE, K-series, BMW, rotary, etc.). Natively parses .MaxxECU-Zip-log, .MaxxECU-log, binary LZ4 .maxxlog ECU logs, .csv, and .MaxxECU-save on Windows; performs exact node-by-node XML diffs; provides Windows UIA MTune helpers for 4D axis allocation and Compare File screenshots; computes damped VE/warmup/AE/boost/knock/idle/Cruise PID recommendations; and audits CAN transmissions including Dodge/BMW 8HP.",
+  "description": "Platform-agnostic MaxxECU MTune tuning co-pilot for NA and forced-induction builds (LS, Buick Turbo, 2JZ-GTE, K-series, BMW, rotary, etc.). Natively parses .MaxxECU-Zip-log, .MaxxECU-log, binary LZ4 .maxxlog ECU logs, .csv, and .MaxxECU-save on Windows with automatic -AuditEvents stall/fan/shift autopsy; provides deterministic edit_maxxecu.ps1 XML patching, axis-labeled (X,Y,Z) diff_maxxecu.ps1 verification, and live-tested MTune 1.162 Win32/UIA helpers; computes damped VE/warmup/AE/boost/knock/idle/Cruise PID recommendations; and audits CAN transmissions including Dodge/BMW 8HP.",
   "suggestedPrompts": [
     "Audit my MaxxECU .MaxxECU-save and datalog against my vehicle profile and build a tuning plan",
     "Review this MaxxECU datalog for VE table corrections, knock, boost/WOT fueling, and safety cuts",

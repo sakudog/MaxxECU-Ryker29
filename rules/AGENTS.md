@@ -5,7 +5,9 @@ description: Guardrails, XML-first vs. MTune UIA standards, and multi-vehicle wo
 # MaxxECU MTune Tuning Rules
 
 ## 1. Direct XML First — MTune UI Automation Only Where Needed
-- **Prefer direct XML editing for 95% of `.MaxxECU-save` changes** (VE, Lambda, Ignition, Warmup, Cruise PID, Idle scalars/tables, 8HP shifts, GPOs, LoggingV2). Always preserve the `<?xml version="1.0" encoding="utf-16"?>` header, CRLF line endings, UTF-8 **without BOM**, and all existing `DynamicMemoryAddress` attributes.
+- **Prefer direct XML editing via `scripts/edit_maxxecu.ps1` for 95% of `.MaxxECU-save` changes** (VE, Lambda, Ignition, Warmup, Cruise PID, Idle scalars/tables, 8HP shifts, GPOs, LoggingV2). Always preserve the `<?xml version="1.0" encoding="utf-16"?>` header, CRLF line endings, UTF-8 **without BOM**, and all existing `DynamicMemoryAddress` attributes.
+- **One Subsystem Per Revision & Fast Rollback:** Avoid stacking multiple unproven idle/fan/spark hypotheses into one revision. If a change regresses drivability on the next log, roll back cleanly to the last proven base before iterating.
+- **Day-1 New-Build Checklist:** Before tuning any new vehicle, cross-check mechanical gauges against ECU sensors (e.g., fuel pressure) AND verify internal ECU `LoggingV2` captures key safety/idle channels (`563`, `152`, `411`, `524`, fuel pressure, knock) so a laptop disconnect never loses diagnostic data.
 - **Reserve `skills/maxxecu-mtune-tuning/scripts/mtune_ui.ps1` (Windows UIA)** strictly for MTune-only operations that XML cannot safely allocate alone:
   - Adding a new **4D axis** or resizing table breakpoints so MTune allocates valid firmware `DynamicMemoryAddress` slots
   - Opening MTune's native **File → Compare File** viewer and capturing DPI-aware verification screenshots

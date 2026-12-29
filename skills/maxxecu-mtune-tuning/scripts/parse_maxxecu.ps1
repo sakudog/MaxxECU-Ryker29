@@ -10,6 +10,7 @@
     [double]$ApplyFactor = 0.65,
     [int]$LambdaOffsetMs = 0,
     [switch]$DumpTables,
+    [switch]$AuditEvents,
     [string]$ExportVeTable = "",
     [string]$ExportCsv = ""
 )
@@ -33,7 +34,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 
-public class MaxxEcuAnalyzerV3 {
+public class MaxxEcuAnalyzerV4 {
     public class DynamicTableModel {
         public string Name;
         public int XSrc;
@@ -459,9 +460,12 @@ public class MaxxEcuAnalyzerV3 {
             mapRole("BOOST_TGT", new[] { 280 }, new[] { "Boost Target MAP", "Boost target" }, new[] { @"boost.*target" });
             mapRole("BOOST_DUTY", new[] { 119 }, new[] { "Boost solenoid duty", "Boost duty" }, new[] { @"boost.*(duty|sol)" });
             mapRole("IDLE_AIR", new[] { 563, 77 }, new[] { "Idle ctrl duty Air", "Idle step position", "Idle duty", "IAC" }, new[] { @"idle.*(duty|step|valve)", @"^iac$" });
+            mapRole("IDLE_PID_P", new[] { 151 }, new[] { "Idle PID P", "Idle ctrl PID P" }, new[] { @"idle.*pid.*p$" });
             mapRole("IDLE_PID_I", new[] { 152 }, new[] { "Idle PID I", "Idle ctrl PID I" }, new[] { @"idle.*pid.*i$" });
             mapRole("IDLE_TGT_RPM", new[] { 818 }, new[] { "Idle Target RPM" }, null);
+            mapRole("THROTTLE1", new[] { 204 }, new[] { "Main throttle 1 position" }, null);
             mapRole("FAN1", new[] { 411 }, new[] { "GPO out 3 (Radiator Fan 1)", "Radiator Fan 1" }, new[] { @"radiator\s*fan\s*1" });
+            mapRole("GEAR_IDLE", new[] { 524 }, new[] { "Internal out 1 (Gear Idle)", "Internal out 1" }, new[] { @"gear\s*idle" });
             mapRole("TRANS_TEMP", new[] { 1004 }, new[] { "Transmission Oil Temp", "Trans oil temp" }, new[] { @"trans.*oil.*temp" });
             mapRole("CRUISE_STATE", new[] { 599 }, new[] { "CruiseCtrl State" }, null);
             mapRole("CRUISE_D", new[] { 597 }, new[] { "CruiseCtrl D Term" }, null);
@@ -809,7 +813,7 @@ public class MaxxEcuAnalyzerV3 {
         }
     }
 
-    public static void Run(string path, string tunePath, double minClt, double maxDTps, double maxDMap, int minHits, double applyFactor, int lambdaOffsetMs, bool dumpTables, string exportVeTable, string exportCsv) {
+    public static void Run(string path, string tunePath, double minClt, double maxDTps, double maxDMap, int minHits, double applyFactor, int lambdaOffsetMs, bool dumpTables, bool auditEvents, string exportVeTable, string exportCsv) {
         TuneModel tune = null;
         LogModel log = null;
         double metaLogRate = 0.0;
@@ -950,10 +954,10 @@ public class MaxxEcuAnalyzerV3 {
             return;
         }
 
-        AnalyzeLog(log, tune, minClt, maxDTps, maxDMap, minHits, applyFactor, lambdaOffsetMs, exportVeTable, exportCsv);
+        AnalyzeLog(log, tune, minClt, maxDTps, maxDMap, minHits, applyFactor, lambdaOffsetMs, auditEvents, exportVeTable, exportCsv);
     }
 
-    static void AnalyzeLog(LogModel log, TuneModel tune, double minClt, double maxDTps, double maxDMap, int minHits, double applyFactor, int lambdaOffsetMs, string exportVeTable, string exportCsv) {
+    static void AnalyzeLog(LogModel log, TuneModel tune, double minClt, double maxDTps, double maxDMap, int minHits, double applyFactor, int lambdaOffsetMs, bool auditEvents, string exportVeTable, string exportCsv) {
         Console.WriteLine();
         Console.WriteLine("================================================================");
         Console.WriteLine("MAXXECU DATALOG ANALYSIS");
@@ -1002,8 +1006,13 @@ public class MaxxEcuAnalyzerV3 {
         int cBoostTgt = log.GetKept("BOOST_TGT");
         int cBoostDuty = log.GetKept("BOOST_DUTY");
         int cIdleAir = log.GetKept("IDLE_AIR");
+        int cIdlePidP = log.GetKept("IDLE_PID_P");
         int cIdlePidI = log.GetKept("IDLE_PID_I");
         int cIdleTgt = log.GetKept("IDLE_TGT_RPM");
+        int cTh1 = log.GetKept("THROTTLE1");
+        int cFan1 = log.GetKept("FAN1");
+        int cGearId = log.GetKept("GEAR_IDLE");
+        int cTransT = log.GetKept("TRANS_TEMP");
         int cCcSt = log.GetKept("CRUISE_STATE");
         int cCcD = log.GetKept("CRUISE_D");
         int cCcPos = log.GetKept("CRUISE_POS");
@@ -1559,6 +1568,100 @@ public class MaxxEcuAnalyzerV3 {
                 maxIdc, getTime(maxIdcRow), getRpm(maxIdcRow), getMapKpa(maxIdcRow)));
         }
 
+        // Optional Forensic Event Autopsy (-AuditEvents): stalls, low-RPM dips (<650), Fan-ON & Park<->Gear catches
+        if (auditEvents && cRpm >= 0) {
+            Console.WriteLine();
+            Console.WriteLine("================================================================");
+            Console.WriteLine("FORENSIC EVENT AUTOPSY (-AuditEvents)");
+            Console.WriteLine("================================================================");
+
+            Func<int, int, double> valOrNaN = (col, row) => (col >= 0 && row >= 0 && row < log.RowCount) ? log.Columns[col][row] : double.NaN;
+
+            // 1. Stalls & Low-RPM dips (<650 RPM after running > 2s)
+            var dipRows = new List<int>();
+            bool wasRunning = false, inDip = false;
+            double runStartT = 0.0;
+            for (int r = 1; r < log.RowCount; r++) {
+                double rpm = getRpm(r), rpmPrev = getRpm(r - 1), tNow = getTime(r);
+                if (double.IsNaN(rpm)) continue;
+                if (rpm >= 700.0) {
+                    if (!wasRunning) { wasRunning = true; runStartT = tNow; }
+                    inDip = false;
+                } else if (wasRunning && (tNow - runStartT) >= 2.0 && rpm < 650.0 && rpmPrev > 100.0 && !inDip) {
+                    inDip = true;
+                    dipRows.Add(r);
+                    if (rpm < 150.0) wasRunning = false;
+                } else if (rpm < 100.0) {
+                    wasRunning = false;
+                }
+            }
+
+            Console.WriteLine(string.Format("--- Stalls & Low-RPM Dips (<650 RPM): {0} event(s) ---", dipRows.Count));
+            int shownTraces = 0;
+            foreach (int dr in dipRows) {
+                int wEnd = Math.Min(log.RowCount - 1, dr + (int)Math.Ceiling(2.5 / Math.Max(0.02, dt)));
+                double minWinRpm = double.MaxValue;
+                for (int k = dr; k <= wEnd; k++) { double rv = getRpm(k); if (!double.IsNaN(rv) && rv < minWinRpm) minWinRpm = rv; }
+                bool stalled = minWinRpm < 150.0;
+                double vss = valOrNaN(cVss, dr), fan = valOrNaN(cFan1, dr), gid = valOrNaN(cGearId, dr), trt = valOrNaN(cTransT, dr), clt = getCltC(dr);
+                Console.WriteLine(string.Format("  {0,-6} @ t={1:0.0}s (row {2}) | MinRPM={3:0} | VSS={4:0.#} | Fan={5:0} | GId={6:0} | CLT={7:0.#}C | TrT={8:0.#}C",
+                    stalled ? "STALL" : "DIP", getTime(dr), dr, minWinRpm,
+                    double.IsNaN(vss) ? 0 : vss, double.IsNaN(fan) ? 0 : fan, double.IsNaN(gid) ? 0 : gid,
+                    double.IsNaN(clt) ? 0 : clt, double.IsNaN(trt) ? 0 : trt));
+
+                if (shownTraces < 4) {
+                    shownTraces++;
+                    int a = Math.Max(0, dr - (int)Math.Ceiling(2.0 / Math.Max(0.02, dt)));
+                    int b = Math.Min(log.RowCount - 1, dr + (int)Math.Ceiling(1.0 / Math.Max(0.02, dt)));
+                    int stride = Math.Max(1, (int)Math.Round(0.15 / Math.Max(0.02, dt)));
+                    Console.WriteLine("     Time |  RPM |  Th1 |  Air |  PIDI |  MAP |  Ign |  Lam | FCut | Fan | GId");
+                    for (int k = a; k <= b; k += stride) {
+                        double thv = !double.IsNaN(valOrNaN(cTh1, k)) ? valOrNaN(cTh1, k) : valOrNaN(cTps, k);
+                        double airv = valOrNaN(cIdleAir, k), piv = valOrNaN(cIdlePidI, k), mapv = getMapKpa(k);
+                        double ignv = valOrNaN(cIgn, k), lamv = (cLam >= 0 ? valOrNaN(cLam, k) : valOrNaN(cLamA, k)), fcv = valOrNaN(cFuelCut, k);
+                        double fv = valOrNaN(cFan1, k), gv = valOrNaN(cGearId, k);
+                        Console.WriteLine(string.Format("  {0,7:0.0} | {1,4:0} | {2,4:0.#} | {3,4:0.#} | {4,5:0} | {5,4:0.#} | {6,4:0.#} | {7,4:0.00} | {8,4:0} | {9,3:0} | {10,3:0}",
+                            getTime(k), getRpm(k),
+                            double.IsNaN(thv) ? 0 : thv, double.IsNaN(airv) ? 0 : airv, double.IsNaN(piv) ? 0 : piv,
+                            double.IsNaN(mapv) ? 0 : mapv, double.IsNaN(ignv) ? 0 : ignv, double.IsNaN(lamv) ? 0 : lamv,
+                            double.IsNaN(fcv) ? 0 : fcv, double.IsNaN(fv) ? 0 : fv, double.IsNaN(gv) ? 0 : gv));
+                    }
+                }
+            }
+
+            // 2. Low-Speed Fan-ON & Park<->Gear transitions (VSS < 10 km/h)
+            if (cFan1 >= 0 || cGearId >= 0) {
+                Console.WriteLine();
+                Console.WriteLine("--- Low-Speed Fan-ON & Park<->Gear Catches (VSS < 10 km/h) ---");
+                int transCnt = 0;
+                int lookAhead = (int)Math.Ceiling(3.0 / Math.Max(0.02, dt));
+                for (int r = 1; r < log.RowCount; r++) {
+                    double vss = valOrNaN(cVss, r);
+                    if (!double.IsNaN(vss) && vss >= 10.0) continue;
+                    if (getRpm(r) < 300.0 || getTime(r) < 3.0) continue;
+
+                    bool fanOn = (cFan1 >= 0 && log.Columns[cFan1][r - 1] < 50.0 && log.Columns[cFan1][r] >= 50.0);
+                    bool gearChg = (cGearId >= 0 && log.Columns[cGearId][r - 1] != log.Columns[cGearId][r]);
+                    if (fanOn || gearChg) {
+                        int wEnd = Math.Min(log.RowCount - 1, r + lookAhead);
+                        double wMin = double.MaxValue, wMax = double.MinValue;
+                        for (int k = r; k <= wEnd; k++) {
+                            double rv = getRpm(k);
+                            if (!double.IsNaN(rv)) { if (rv < wMin) wMin = rv; if (rv > wMax) wMax = rv; }
+                        }
+                        string kind = fanOn ? "FAN ON    " : (log.Columns[cGearId][r] > log.Columns[cGearId][r - 1] ? "Park->Gear" : "Gear->Park");
+                        double trt = valOrNaN(cTransT, r), pi = valOrNaN(cIdlePidI, r - 1), air = valOrNaN(cIdleAir, r), fan = valOrNaN(cFan1, r), gid = valOrNaN(cGearId, r);
+                        Console.WriteLine(string.Format("  {0} @ t={1:0.0}s | TrT={2:0.#}C Fan={3:0} GId={4:0} PID_I={5:0}% Air={6:0.#}% | RPM {7:0} -> min {8:0} / max {9:0}",
+                            kind, getTime(r), double.IsNaN(trt) ? 0 : trt, double.IsNaN(fan) ? 0 : fan, double.IsNaN(gid) ? 0 : gid,
+                            double.IsNaN(pi) ? 0 : pi, double.IsNaN(air) ? 0 : air, getRpm(r - 1), wMin, wMax));
+                        transCnt++;
+                        if (transCnt >= 20) break;
+                    }
+                }
+                if (transCnt == 0) Console.WriteLine("  (No low-speed Fan-ON or Park<->Gear events detected.)");
+            }
+        }
+
         // Exports
         if (!string.IsNullOrEmpty(exportVeTable) && newVe != null) {
             using (var sw = new StreamWriter(exportVeTable, false, Encoding.UTF8)) {
@@ -1596,8 +1699,8 @@ public class MaxxEcuAnalyzerV3 {
 }
 '@
 
-if (-not ([System.Management.Automation.PSTypeName]'MaxxEcuAnalyzerV3').Type) {
+if (-not ([System.Management.Automation.PSTypeName]'MaxxEcuAnalyzerV4').Type) {
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies @('System.Xml', 'System.IO.Compression', 'System.IO.Compression.FileSystem', 'System.Core')
 }
 
-[MaxxEcuAnalyzerV3]::Run($Path, $TunePath, $MinClt, $MaxDTps, $MaxDMap, $MinHits, $ApplyFactor, $LambdaOffsetMs, [bool]$DumpTables, $ExportVeTable, $ExportCsv)
+[MaxxEcuAnalyzerV4]::Run($Path, $TunePath, $MinClt, $MaxDTps, $MaxDMap, $MinHits, $ApplyFactor, $LambdaOffsetMs, [bool]$DumpTables, [bool]$AuditEvents, $ExportVeTable, $ExportCsv)

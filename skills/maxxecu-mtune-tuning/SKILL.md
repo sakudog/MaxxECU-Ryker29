@@ -14,7 +14,7 @@ description: >-
 
 This skill parses MaxxECU MTune datalogs (`.MaxxECU-Zip-log`, `.MaxxECU-log`, binary LZ4 `.maxxlog` internal ECU logs, `.csv`) and XML tune files (`.MaxxECU-save`) directly using the bundled PowerShell/C# analyzer—no Python install or manual `.zip`/CSV export required.
 
-- **Direct XML Editing vs. MTune UI Automation (`mtune_ui.ps1`):** Because `.MaxxECU-save` files are plain XML, **always edit scalar settings and existing 2D/3D/4D table values directly in XML** (faster, deterministic, zero focus risk) and verify via `scripts/diff_maxxecu.ps1`. Reserve `scripts/mtune_ui.ps1` (Windows UIA) strictly for MTune-only operations that XML cannot safely perform alone: allocating new `DynamicMemoryAddress` slots (adding a 4D Z-axis or resizing table breakpoints), opening MTune's native **File → Compare File** viewer, capturing DPI-aware verification screenshots, and safety-gated `Save As` templates.
+- **Direct XML Editing (`edit_maxxecu.ps1`) vs. MTune UI Automation (`mtune_ui.ps1`):** Because `.MaxxECU-save` files are plain XML, **always edit scalar settings and existing 2D/3D/4D table values directly via `scripts/edit_maxxecu.ps1`** (preserves UTF-8 no-BOM / `encoding="utf-16"` / CRLF / `DynamicMemoryAddress` and automatically runs `scripts/diff_maxxecu.ps1` + `scripts/parse_maxxecu.ps1` to verify!). Reserve `scripts/mtune_ui.ps1` (Windows UIA/Win32, verified live against MTune `1.162.1`) strictly for MTune-only operations that XML cannot safely perform alone: allocating new `DynamicMemoryAddress` slots (adding a 4D Z-axis or resizing table breakpoints), opening MTune's native `A|B` Compare File viewer, capturing `PrintWindow` DPI-aware verification screenshots, and safety-gated `Save As` templates.
 
 For detailed MaxxECU fuel model formulas, MTune axis IDs, channel mappings, and tuning targets, read [mtune_tuning_reference.md](./references/mtune_tuning_reference.md) as needed.
 
@@ -70,6 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\co
 - `-MinHits 5` — Minimum steady-state samples per VE cell before recommending an adjustment (default `5`).
 - `-ApplyFactor 0.65` — Damping factor applied to VE corrections where `|error| > 5%` to avoid overshoot (default `0.65`; full correction or damped as appropriate).
 - `-LambdaOffsetMs 0` — Optional exhaust wideband transport-delay shift in ms (e.g., `150`–`250` at low RPM/idle, `80`–`120` during pulls).
+- `-AuditEvents` — Run automatic forensic event autopsy: detects stalls and low-RPM dips (`< 650 RPM`) with compact `-2.0 s..+1.0 s` traces (`RPM`, `Th1`, `Air`, `PID_I`, `MAP`, `Ign`, `Lam`, `FCut`, `Fan`, `GearIdle`), plus low-speed `Fan 1` ON and `Park ↔ Gear` catch summaries.
 - `-DumpTables` — Print full `VE Table 1`, `Lambda Table 1`, and `IgnAdv Table 1` from the `.MaxxECU-save`.
 - `-ExportVeTable "<path.tsv>"` — Write a tab-delimited updated VE table ready to paste into MTune (check Y-axis orientation note before pasting).
 - `-ExportCsv "<path.csv>"` — Export normalized log channels + computed `TotalVeErrorPct` and `IDC_Pct` for charting or revision diffs.
