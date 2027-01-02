@@ -34,7 +34,7 @@ Great remote tuning is **not** sending mystery `.MaxxECU-save` files back and fo
 
 ### Email #2 — MANDATORY GRAPHIC EXAMPLE & VEHICLE PHOTO TRIGGER
 - **Trigger:** On the **second customer email** (first baseline log audit / V1 calibration delivery):
-  1. Attach or link an **example progression graphic** showing how logged telemetry, fixes, and milestones look over a customer's build.
+  1. Attach or link the built-in zero-PII example graphics (`assets/example_dyno_desktop.png` and/or `assets/example_dyno_story.png` in this plugin root) showing how logged telemetry, fixes, and WOT dyno sheets look over a customer's build.
   2. **Explicitly ask the customer to reply with a clean side-profile or 3/4 photo of their vehicle** so you can use it as the custom background image for every update graphic and their upcoming WOT estimated dyno sheet!
 - **Copy-Ready Callout Block for Email #2:**
   > **Custom Build Progress & Dyno Graphics:** I like to include a custom visual update with each tune revision — and once we start dialing in WOT pulls, a clean shareable estimated dyno sheet (desktop + mobile Story format) showing peak HP & TQ straight from your real MaxxECU log data. Here's an example of how they turn out! Reply with a clean side-profile or 3/4 photo of your car/truck and I'll build your custom background starting with the next update.
