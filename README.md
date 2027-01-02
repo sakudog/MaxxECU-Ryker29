@@ -11,6 +11,7 @@ A platform-agnostic AI street and dyno tuning co-pilot for **MaxxECU MTune** —
 - **Transmission-Aware Auditing:** Adapts automatically for Manual (clutch-in coasting, shift-cut, boost-by-gear) or CAN Automatics (ZF 8HP70/8HP90 Gen1 MAPS shift lead calibration, `Automatic Upshift Offset` manual-mode protection, torque clamping, `Shiftcut Retard` vs. `ShiftCut Drop Ign/Fuel` conflict prevention, and TCC lockup).
 - **Clean Project Workspace Layout (`\LOGS`, `\TUNES`, `\ARTIFACTS`):** Automatically organizes every vehicle build (locally and in optional Google Drive backups) into `\LOGS` for datalogs, `\TUNES` for `.MaxxECU-save` calibrations, and `\ARTIFACTS` for telemetry graphs, exports, and reports.
 - **Deterministic XML Patching (`edit_maxxecu.ps1`), Cell-Level Diffs (`diff_maxxecu.ps1`), & Live-Tested MTune UIA (`mtune_ui.ps1`):** Applies JSON-driven `.MaxxECU-save` edits cleanly with automatic `(X, Y, Z)` cell-level diff + `DynamicMemoryAddress` verification, and includes a live-tested MTune `1.162` Win32/UIA helper (`mtune_ui.ps1`) for 4D axis allocation, `A|B` Compare File, and `PrintWindow` screenshots. Never auto-flashes an ECU.
+- **Customer Education, Enablement & Shareable Visuals (`skills/maxxecu-customer-experience/`):** Transparent, non-black-box customer email workflow with an **Email #2 example-graphic + vehicle-photo trigger**, living progress graphics on every revision, and physics-verified shareable WOT estimated dyno sheets (`scripts/render_customer_dyno.ps1` — `1920×1080` desktop & `1080×1920` FB/IG Story with safe zones).
 
 ---
 
