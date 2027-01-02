@@ -33,7 +33,7 @@ if (-not (Test-Path -LiteralPath $OutDir)) {
 }
 
 Add-Type -AssemblyName System.Drawing
-$spec = Get-Content -LiteralPath $SpecJson -Raw | ConvertFrom-Json
+$spec = [System.IO.File]::ReadAllText($SpecJson, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
 
 function Get-SpecProp {
     param($Obj, [string]$Name, $Default = "")
@@ -383,6 +383,14 @@ function Render-DynoCanvas {
         $g.DrawLine($p52, $x52, $pyT, $x52, $pyB); $p52.Dispose()
         $crossTxt = if ($IsStory) { "5,252" } else { "5,252 RPM" }
         $g.DrawString($crossTxt, $fAxisTick, $bGold, (New-Object System.Drawing.RectangleF(($x52-55), ($pyB+10), 110, 24)), $sfCenter)
+    }
+
+    # Peak HP RPM vertical line
+    if ($dispCrankHpRpm -ge $rpmMin -and $dispCrankHpRpm -le $rpmMax) {
+        $xPk = & $mapX $dispCrankHpRpm
+        $pPk = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(125,168,126,255), 1.5); $pPk.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
+        $g.DrawLine($pPk, $xPk, $pyT, $xPk, $pyB); $pPk.Dispose()
+        $g.DrawString(("{0:N0}" -f $dispCrankHpRpm), $fAxisTick, $bPurple, (New-Object System.Drawing.RectangleF(($xPk-40), ($pyB+10), 80, 24)), $sfCenter)
     }
 
     # Curves
